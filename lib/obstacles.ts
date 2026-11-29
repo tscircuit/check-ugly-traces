@@ -1,31 +1,34 @@
-import type { AnyCircuitElement, LayerRef } from "circuit-json"
-import {
-  distance,
-  segmentDistance,
-  segments,
-  type Point,
-  type Segment,
-} from "./geometry"
+import type { AnyCircuitElement } from "circuit-json"
+import type { Segment } from "./geometry"
+
 export type Obstacle = Segment & {
   radius: number
   layers?: string[]
   traceId?: string
   routeIndex?: number
 }
+
 export function getObstacles(circuitJson: AnyCircuitElement[]) {
   const obstacles: Obstacle[] = []
-  let unsupportedCopper =
-    circuitJson.filter((e) => e.type === "pcb_board").length > 1
+  let boardCount = 0
+  let unsupportedCopper = false
   for (const elm of circuitJson) {
+    if (elm.type === "pcb_board") {
+      boardCount += 1
+      if (boardCount > 1) unsupportedCopper = true
+      continue
+    }
     if (elm.type === "pcb_trace") {
       for (let i = 0; i < elm.route.length - 1; i++) {
-        const a = elm.route[i],
-          b = elm.route[i + 1]
+        const a = elm.route[i]
+        const b = elm.route[i + 1]
         if (
+          a &&
+          b &&
           a.route_type === "wire" &&
           b.route_type === "wire" &&
           a.layer === b.layer
-        )
+        ) {
           obstacles.push({
             a,
             b,
@@ -34,9 +37,10 @@ export function getObstacles(circuitJson: AnyCircuitElement[]) {
             traceId: elm.pcb_trace_id,
             routeIndex: i,
           })
+        }
       }
-      for (const p of elm.route)
-        if (p.route_type === "via")
+      for (const p of elm.route) {
+        if (p.route_type === "via") {
           obstacles.push({
             a: p,
             b: p,
@@ -46,22 +50,39 @@ export function getObstacles(circuitJson: AnyCircuitElement[]) {
                   ? p.via_diameter
                   : 0.6)) / 2,
           })
-    } else if (elm.type === "pcb_via")
+        }
+      }
+    } else if (elm.type === "pcb_via") {
       obstacles.push({ a: elm, b: elm, radius: elm.outer_diameter / 2 })
-    else if (
+    } else if (
       elm.type === "pcb_smtpad" ||
       elm.type === "pcb_plated_hole" ||
       elm.type === "pcb_hole"
     ) {
-      // Circumscribed circles deliberately overestimate rectangular/rotated pads.
+      if ("pad_outline" in elm) {
+        unsupportedCopper = true
+        continue
+      }
       const width =
-        "width" in elm ? elm.width : "outer_width" in elm ? elm.outer_width : 0
+        "width" in elm
+          ? elm.width
+          : "outer_width" in elm
+            ? elm.outer_width
+            : "rect_pad_width" in elm
+              ? elm.rect_pad_width
+              : "hole_width" in elm
+                ? elm.hole_width
+                : 0
       const height =
         "height" in elm
           ? elm.height
           : "outer_height" in elm
             ? elm.outer_height
-            : 0
+            : "rect_pad_height" in elm
+              ? elm.rect_pad_height
+              : "hole_height" in elm
+                ? elm.hole_height
+                : 0
       const diameter =
         "radius" in elm
           ? elm.radius * 2
@@ -70,8 +91,21 @@ export function getObstacles(circuitJson: AnyCircuitElement[]) {
             : "hole_diameter" in elm
               ? elm.hole_diameter
               : 0
-      const radius =
-        Math.max(Math.hypot(width ?? 0, height ?? 0), diameter ?? 0) / 2
+      const drillDiameter =
+        "hole_width" in elm && "hole_height" in elm
+          ? Math.hypot(elm.hole_width ?? 0, elm.hole_height ?? 0)
+          : "hole_diameter" in elm
+            ? (elm.hole_diameter ?? 0)
+            : 0
+      const drillOffset = Math.hypot(
+        "hole_offset_x" in elm ? (elm.hole_offset_x ?? 0) : 0,
+        "hole_offset_y" in elm ? (elm.hole_offset_y ?? 0) : 0,
+      )
+      const radius = Math.max(
+        Math.hypot(width ?? 0, height ?? 0) / 2,
+        (diameter ?? 0) / 2,
+        drillDiameter ? drillOffset + drillDiameter / 2 : 0,
+      )
       if (!radius || !("x" in elm) || !("y" in elm)) {
         unsupportedCopper = true
         continue
@@ -82,41 +116,11 @@ export function getObstacles(circuitJson: AnyCircuitElement[]) {
         radius,
         layers: elm.type === "pcb_smtpad" ? [elm.layer] : undefined,
       })
-    } else if (elm.type === "pcb_copper_pour" || elm.type === "pcb_keepout")
+    } else if (elm.type === "pcb_copper_pour" || elm.type === "pcb_keepout") {
       unsupportedCopper = true
+    }
   }
   return { obstacles, unsupportedCopper }
 }
-export function pathIsClear(input: {
-  path: Point[]
-  layer: LayerRef
-  width: number
-  clearance: number
-  obstacles: Obstacle[]
-  board: AnyCircuitElement | undefined
-}) {
-  const { path, layer, width, clearance, obstacles, board } = input
-  if (!board || board.type !== "pcb_board" || !board.width || !board.height)
-    return false
-  const { width: boardWidth, height: boardHeight } = board
-  const margin = width / 2 + clearance
-  const boardMargin =
-    width / 2 + Math.max(clearance, board.min_board_edge_clearance ?? 0)
-  // Unknown nonrectangular outlines are conservatively skipped for now.
-  if (board.outline?.length) return false
-  if (
-    path.some(
-      (p) =>
-        Math.abs(p.x - board.center.x) > boardWidth / 2 - boardMargin ||
-        Math.abs(p.y - board.center.y) > boardHeight / 2 - boardMargin,
-    )
-  )
-    return false
-  return segments(path).every((segment) =>
-    obstacles.every(
-      (o) =>
-        (o.layers && !o.layers.includes(layer)) ||
-        segmentDistance(segment, o) >= margin + o.radius,
-    ),
-  )
-}
+
+export { pathIsClear } from "./path-is-clear"
