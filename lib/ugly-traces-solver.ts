@@ -19,6 +19,7 @@ export class UglyTracesSolver extends BaseSolver {
   constructor(private input: CheckInput) {
     super()
     for (const [key, setting] of Object.entries(input.options ?? {})) {
+      if (setting === undefined) continue
       if (!Number.isFinite(setting) || setting < 0)
         throw new Error(`Invalid option ${key}`)
     }
@@ -104,6 +105,7 @@ export class UglyTracesSolver extends BaseSolver {
         const adjacent = this.scene.obstacles.filter(
           (o) =>
             o.traceId === trace.pcb_trace_id &&
+            (!o.layers || o.layers.includes(first.layer)) &&
             (o.routeIndex === start - 1 || o.routeIndex === end),
         )
         const context = {

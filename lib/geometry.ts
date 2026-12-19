@@ -60,7 +60,7 @@ export function replacements(a: Point, b: Point): Point[][] {
     [a, { x: b.x - Math.sign(dx) * d, y: b.y - Math.sign(dy) * d }, b],
   ]
     .map((p) => p.filter((q, i) => !i || distance(q, p[i - 1]) > 1e-6))
-    .filter((p) => segments(p).every(isOctilinear))
+    .filter((p) => p.length >= 2 && segments(p).every(isOctilinear))
 }
 /** Connected segments may meet at one endpoint, but must not cross or double back. */
 export function onlyTouchesAtSharedEndpoint(s: Segment, t: Segment) {
